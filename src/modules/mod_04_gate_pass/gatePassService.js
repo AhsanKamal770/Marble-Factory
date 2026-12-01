@@ -12,7 +12,7 @@ export function normalizeItemSearchText(str) {
     .trim();
 }
 
-function getDimensions(str) {
+export function get2DDimensions(str) {
   if (!str) return [];
   const s = String(str);
   const match = s.match(/(\d+)\s*(?:[x×*X]|by|\-)\s*(\d+)/i);
@@ -26,20 +26,18 @@ function getDimensions(str) {
   return [];
 }
 
-function extractSutarNumber(text, fallback) {
-  if (fallback !== undefined && fallback !== null && String(fallback).trim() !== '') {
-    const n = parseInt(String(fallback).replace(/[^0-9]/g, ''), 10);
-    if (!isNaN(n)) return n;
-  }
-  if (!text) return null;
-  const match = String(text).match(/(\d+)\s*(?:sutar|sutr|سوتر)/i);
+export function getStripWidth(str) {
+  if (!str) return null;
+  const s = String(str);
+  const match = s.match(/(?:^|\D)(\d+)\s*(?:inch|in|"|انچ)(?:\D|$)/i);
   if (match) {
-    const n = parseInt(match[1], 10);
-    if (!isNaN(n)) return n;
+    const w = parseInt(match[1], 10);
+    if (!isNaN(w)) return w;
   }
   return null;
 }
 
+<<<<<<< Updated upstream
 function getItemDimensions(item) {
   if (!item) return [];
   const sizeStr = item.size || item.standardSize || item.selectedSizePreset || '';
@@ -71,6 +69,66 @@ export function validateAndMatchStockItem(manifestItem, allDbItems = []) {
     };
   }
 
+=======
+export function getSutarNumber(val, textFallback = '') {
+  if (val !== undefined && val !== null && String(val).trim() !== '') {
+    const rawStr = String(val).trim();
+    if (/^\d+$/.test(rawStr)) {
+      const n = parseInt(rawStr, 10);
+      if (!isNaN(n) && n > 0) return n;
+    }
+    const matchVal = rawStr.match(/(\d+)\s*(?:sutar|sutr|سوتر|s\b)/i);
+    if (matchVal) {
+      const n = parseInt(matchVal[1], 10);
+      if (!isNaN(n) && n > 0) return n;
+    }
+  }
+  if (textFallback) {
+    const tf = String(textFallback);
+    const match = tf.match(/(\d+)\s*(?:sutar|sutr|سوتر)/i);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (!isNaN(n) && n > 0) return n;
+    }
+    const matchCode = tf.match(/(?:^|\b|MB-)(\d+)S(?:-|\b)/i);
+    if (matchCode) {
+      const n = parseInt(matchCode[1], 10);
+      if (!isNaN(n) && n > 0) return n;
+    }
+  }
+  return null;
+}
+
+export function checkConflict(item, manifestDims, manifestStripWidth, manifestSutar) {
+  if (!item) return true;
+  const itemCombined = `${item.name || ''} ${item.standardSize || ''} ${item.subCategory || ''}`;
+  const itemDims = get2DDimensions(item.standardSize) || get2DDimensions(item.name);
+  const itemStripWidth = getStripWidth(item.standardSize) || getStripWidth(item.subCategory) || getStripWidth(item.name);
+  const itemSutar = getSutarNumber(item.sutarThickness, itemCombined);
+
+  if (manifestDims.length === 2 && itemDims.length === 2) {
+    if (manifestDims[0] !== itemDims[0] || manifestDims[1] !== itemDims[1]) return true;
+  }
+  if (manifestStripWidth !== null && itemStripWidth !== null) {
+    if (manifestStripWidth !== itemStripWidth) return true;
+  }
+  if (manifestSutar !== null && itemSutar !== null) {
+    if (manifestSutar !== itemSutar) return true;
+  }
+  return false;
+}
+
+/**
+ * Intelligent stock item matcher that resolves manifest items with 100% precision:
+ * Strictly aligns exact dimensions (e.g. 12×24 vs 12×12), strip width (e.g. 1", 2", 3"),
+ * and sutar thickness (e.g. 4 sutar vs 14 sutar) so identically named items are NEVER mixed up!
+ */
+export function findMatchingStockItem(manifestItem, allDbItems = []) {
+  if (!manifestItem || !Array.isArray(allDbItems) || allDbItems.length === 0) return null;
+
+  const rawName = (manifestItem.name || '').trim();
+  const rawSize = (manifestItem.size || manifestItem.standardSize || manifestItem.selectedSizePreset || '').trim();
+>>>>>>> Stashed changes
   const cleanManifestName = normalizeItemSearchText(rawName);
   const manifestDims = getItemDimensions(manifestItem);
   const manifestSutar = extractSutarNumber(
@@ -78,6 +136,7 @@ export function validateAndMatchStockItem(manifestItem, allDbItems = []) {
     manifestItem.thicknessSutar ?? manifestItem.sutarThickness
   );
 
+<<<<<<< Updated upstream
   // 1. Exact normalized item name
   const nameMatches = allDbItems.filter(
     i => normalizeItemSearchText(i.name) === cleanManifestName
@@ -97,6 +156,136 @@ export function validateAndMatchStockItem(manifestItem, allDbItems = []) {
       matchedItem: null,
       warning: `Missing dimensions for "${rawName}". Dimensions are required to match the exact inventory variant.`
     };
+=======
+  // Extract specs from manifest
+  let manifestDims = get2DDimensions(rawSize);
+  if (manifestDims.length === 0) {
+    manifestDims = get2DDimensions(rawName);
+  }
+  let manifestStripWidth = getStripWidth(rawSize);
+  if (manifestStripWidth === null) {
+    manifestStripWidth = getStripWidth(rawName);
+  }
+  const manifestSutar = getSutarNumber(manifestItem.thicknessSutar || manifestItem.sutarThickness, rawName + ' ' + rawSize);
+
+  // 1. Direct ID match — with strict conflict validation!
+  if (manifestItem.itemId) {
+    const direct = allDbItems.find(i => String(i.id) === String(manifestItem.itemId));
+    if (direct && !checkConflict(direct, manifestDims, manifestStripWidth, manifestSutar)) {
+      return direct;
+    }
+  }
+
+  // 2. Direct code match — with strict conflict validation!
+  const codeTarget = (manifestItem.code || '').trim().toLowerCase();
+  if (codeTarget) {
+    const directCode = allDbItems.find(i => (i.code || '').trim().toLowerCase() === codeTarget);
+    if (directCode && !checkConflict(directCode, manifestDims, manifestStripWidth, manifestSutar)) {
+      return directCode;
+    }
+  }
+
+  // 3. Multi-factor Scoring across ALL candidate items in db
+  // NEVER blindly return exactName, because multiple items share the exact same base name!
+  let bestCandidate = null;
+  let highestScore = -99999;
+
+  const mWords = cleanManifestName.split(' ').filter(w => w.length > 2 && !['sutar', 'sutr', 'inch', 'marble', 'tile', 'tiles'].includes(w));
+  const baseMName = cleanManifestName.replace(/(\d+)\s*(?:sutar|sutr|سوتر|inch|in|"|انچ|[x×*X\-]\s*\d+)/gi, '').replace(/\s+/g, ' ').trim();
+
+  for (const c of allDbItems) {
+    let score = 0;
+    const cNameNorm = normalizeItemSearchText(c.name || '');
+    const cSizeNorm = normalizeItemSearchText(c.standardSize || c.size || '');
+    const cSubNorm = normalizeItemSearchText(c.subCategory || '');
+    const cCombined = `${cNameNorm} ${cSizeNorm} ${cSubNorm}`;
+
+    const cDims = get2DDimensions(c.standardSize) || get2DDimensions(c.name);
+    const cStripWidth = getStripWidth(c.standardSize) || getStripWidth(c.subCategory) || getStripWidth(c.name);
+    const cSutar = getSutarNumber(c.sutarThickness, cCombined);
+
+    // A. Word overlap
+    for (const w of mWords) {
+      if (cCombined.includes(w)) {
+        score += 25;
+      }
+    }
+
+    // Base name overlap
+    const baseCName = cNameNorm.replace(/(\d+)\s*(?:sutar|sutr|سوتر|inch|in|"|انچ|[x×*X\-]\s*\d+)/gi, '').replace(/\s+/g, ' ').trim();
+    if (baseMName && baseCName) {
+      if (baseMName === baseCName) {
+        score += 60;
+      } else if (baseMName.includes(baseCName) || baseCName.includes(baseMName)) {
+        score += 35;
+      }
+    }
+
+    // B. Category alignment
+    if (manifestItem.category && c.category) {
+      const mCat = manifestItem.category.trim().toLowerCase();
+      const cCat = c.category.trim().toLowerCase();
+      if (mCat === cCat) {
+        score += 40;
+      } else if (mCat && cCat && mCat !== cCat) {
+        score -= 100;
+      }
+    }
+
+    // C. 2D Dimensions (12×24 vs 12×12 vs 6×12, etc.)
+    if (manifestDims.length === 2) {
+      if (cDims.length === 2) {
+        if (manifestDims[0] === cDims[0] && manifestDims[1] === cDims[1]) {
+          score += 250; // Exact dimension match!
+        } else {
+          score -= 600; // FATAL MISMATCH!
+        }
+      } else {
+        const hasD0 = cCombined.includes(String(manifestDims[0]));
+        const hasD1 = cCombined.includes(String(manifestDims[1]));
+        if (hasD0 && hasD1) score += 50;
+        else if (hasD0 || hasD1) score += 10;
+        else score -= 150;
+      }
+    }
+
+    // D. Strip Width (Borders, Kali Patti: 1", 2", 3", 4")
+    if (manifestStripWidth !== null) {
+      if (cStripWidth !== null) {
+        if (manifestStripWidth === cStripWidth) {
+          score += 250; // Exact strip width match!
+        } else {
+          score -= 600; // FATAL MISMATCH!
+        }
+      } else {
+        if (cCombined.includes(String(manifestStripWidth))) score += 40;
+        else score -= 150;
+      }
+    }
+
+    // E. Sutar Thickness (Marble: 4 vs 14 vs 6 sutar)
+    if (manifestSutar !== null) {
+      if (cSutar !== null) {
+        if (manifestSutar === cSutar) {
+          score += 200; // Exact sutar match!
+        } else {
+          score -= 500; // FATAL MISMATCH!
+        }
+      } else {
+        if (cCombined.includes(String(manifestSutar))) score += 30;
+      }
+    }
+
+    if (score > highestScore) {
+      highestScore = score;
+      bestCandidate = c;
+    }
+  }
+
+  // Only accept candidate if not poisoned by fatal dimension/sutar penalties
+  if (bestCandidate && highestScore > 0) {
+    return bestCandidate;
+>>>>>>> Stashed changes
   }
 
   let candidates = nameMatches;

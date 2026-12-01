@@ -538,32 +538,28 @@ export default function BillingView({ setActiveView, settings, editingInvoice = 
     const sub = (it.subCategory || '').toLowerCase();
     const filterClean = filter.trim().toLowerCase();
 
-    // Direct category match always takes priority
-    if (cat === filterClean) {
-      return true;
-    }
+    // Check if item belongs to Other Accessories (Sanitary items: Basin, Combod, Seat, Sink)
+    const isOtherAccItem =
+      cat.includes('other accessories') || sub.includes('other accessories') ||
+      cat.includes('sanitary') || sub.includes('sanitary') ||
+      name.includes('basin') || name.includes('bason') || name.includes('bacen') || name.includes('بیسن') ||
+      name.includes('combod') || name.includes('commode') || name.includes('کمبوڈ') ||
+      name.includes('seat') || name.includes('سیٹ') ||
+      name.includes('sink') || name.includes('سنک') ||
+      sub.includes('basin') || sub.includes('bason') || sub.includes('bacen') ||
+      sub.includes('combod') || sub.includes('commode') || sub.includes('seat') || sub.includes('sink');
 
-    if (filter === 'Tukri') {
-      return cat === 'tukri' || name.includes('tukri') || sub.includes('tukri') || name.includes('tk-');
-    }
-    if (filter === 'Kalm') {
-      return cat === 'kalm' || name.includes('kalm') || sub.includes('kalm') || name.includes('kl-');
-    }
-    if (filter === 'Marble Accessories') {
-      return cat.includes('marble accessories') || sub.includes('marble accessories') ||
-        name.includes('tukri') || cat.includes('tukri') || sub.includes('tukri') ||
-        name.includes('kalm') || cat.includes('kalm') || sub.includes('kalm') ||
-        name.includes('kk-') || name.includes('kl-');
-    }
-    if (filter === 'Marble') {
-      return (cat.includes('marble') || sub.includes('marble') || name.includes('marble') || cat.includes('slab') || name.includes('slab') || name.includes('sutar')) &&
-        !cat.includes('tile') && !sub.includes('tile') && !name.includes('flower') && !name.includes('border') && !name.includes('patti') && !name.includes('panel') && !name.includes('mashallah') && !cat.includes('accessories') && !name.includes('tukri') && !name.includes('kalm');
-    }
     if (filter === 'Tile Accessories' || filter === 'Tiles Accessories') {
-      const isCatMatch = cat.includes('tile accessorie') || cat.includes('tiles accessorie') ||
-        (cat.includes('accessor') && !cat.includes('marble') && !cat.includes('other')) ||
+      // Basin, Bason, Bacen, Combod, Seat, Sink must NEVER appear in Tile Accessories
+      if (isOtherAccItem) {
+        return false;
+      }
+
+      const isCatMatch = cat === 'tile accessories' || cat === 'tiles accessories' ||
+        cat.includes('tile accessorie') || cat.includes('tiles accessorie') ||
         sub.includes('tile accessorie') || sub.includes('tiles accessorie') ||
-        cat.includes('bond') || cat.includes('adhesive') || cat.includes('بانڈ');
+        cat === 'bond' || cat === 'tile bond' || cat.includes('adhesive') || cat.includes('بانڈ') ||
+        (cat === 'accessories' && !isOtherAccItem);
 
       const isKeywordMatch =
         name.includes('bond') || name.includes('adhesive') || name.includes('بانڈ') ||
@@ -583,12 +579,31 @@ export default function BillingView({ setActiveView, settings, editingInvoice = 
 
       return isCatMatch || isKeywordMatch;
     }
+
     if (filter === 'Other Accessories') {
-      return cat.includes('other accessories') || sub.includes('other accessories') ||
-        name.includes('combod') || name.includes('commode') || sub.includes('combod') || sub.includes('commode') ||
-        name.includes('seat') || sub.includes('seat') ||
-        name.includes('bason') || name.includes('basin') || sub.includes('bason') || sub.includes('basin') ||
-        name.includes('sink') || sub.includes('sink');
+      return isOtherAccItem || cat === 'other accessories';
+    }
+
+    // Direct category match always takes priority for non-accessory categories
+    if (cat === filterClean) {
+      return true;
+    }
+
+    if (filter === 'Tukri') {
+      return cat === 'tukri' || name.includes('tukri') || sub.includes('tukri') || name.includes('tk-');
+    }
+    if (filter === 'Kalm') {
+      return cat === 'kalm' || name.includes('kalm') || sub.includes('kalm') || name.includes('kl-');
+    }
+    if (filter === 'Marble Accessories') {
+      return cat.includes('marble accessories') || sub.includes('marble accessories') ||
+        name.includes('tukri') || cat.includes('tukri') || sub.includes('tukri') ||
+        name.includes('kalm') || cat.includes('kalm') || sub.includes('kalm') ||
+        name.includes('kk-') || name.includes('kl-');
+    }
+    if (filter === 'Marble') {
+      return (cat.includes('marble') || sub.includes('marble') || name.includes('marble') || cat.includes('slab') || name.includes('slab') || name.includes('sutar')) &&
+        !cat.includes('tile') && !sub.includes('tile') && !name.includes('flower') && !name.includes('border') && !name.includes('patti') && !name.includes('panel') && !name.includes('mashallah') && !cat.includes('accessories') && !name.includes('tukri') && !name.includes('kalm');
     }
     if (filter === 'Flower') {
       return name.includes('flower') || cat.includes('flower') || sub.includes('flower') || name.includes('phool') || name.includes('medallion');

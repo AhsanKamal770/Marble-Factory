@@ -485,6 +485,9 @@ export default function GatePassView() {
       let finalVal = value;
       // No 300 quantity cap
       items[index] = { ...items[index], [field]: finalVal };
+      if (field === "name" || field === "size") {
+        items[index].itemId = null; // Clear cached ID on name/size change so it re-matches correctly
+      }
       return { ...prev, manifestItems: items };
     });
   };
