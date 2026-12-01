@@ -40,179 +40,121 @@ function extractSutarNumber(text, fallback) {
   return null;
 }
 
+function getItemDimensions(item) {
+  if (!item) return [];
+  const sizeStr = item.size || item.standardSize || item.selectedSizePreset || '';
+  const dims = getDimensions(sizeStr);
+  if (dims.length === 2) return dims;
+  return getDimensions(item.name || '');
+}
+
 /**
- * Intelligent stock item matcher that matches by:
- * 1. Exact Item ID
- * 2. Exact Item Code
- * 3. Exact Name
- * 4. Normalized Name
- * 5. Stone Keyword Groups (Badal, Sunny, Ziarat, Boticina, Tavera, Verona, Granite, Tile Bond, Spacer, Gola, Filling, Tukri, Kalm, Panels, Flowers, etc.)
- * 6. High-precision Disambiguation by Dimensions (e.g. 12×24 vs 12×12) & Sutar Thickness
+ * Validates and matches a Gate Pass manifest item against inventory items using:
+ * 1. Exact normalized item name
+ * 2. Exact normalized dimensions (mandatory if any inventory variant for this name has dimensions)
+ * 3. Exact sutar thickness when provided in the Gate Pass
+ * 4. If itemId or code is provided, validates that it also matches the exact variant
  */
-export function findMatchingStockItem(manifestItem, allDbItems = []) {
-  if (!manifestItem || !Array.isArray(allDbItems) || allDbItems.length === 0) return null;
-
-  // 1. Direct ID match
-  if (manifestItem.itemId) {
-    const byId = allDbItems.find(i => String(i.id) === String(manifestItem.itemId));
-    if (byId) return byId;
-  }
-
-  // 2. Exact item code match
-  const codeTarget = (manifestItem.code || '').trim().toLowerCase();
-  if (codeTarget) {
-    const byCode = allDbItems.find(i => (i.code || '').trim().toLowerCase() === codeTarget);
-    if (byCode) return byCode;
+export function validateAndMatchStockItem(manifestItem, allDbItems = []) {
+  if (!manifestItem || !Array.isArray(allDbItems) || allDbItems.length === 0) {
+    return {
+      matchedItem: null,
+      warning: `No inventory match found for "${manifestItem?.name || 'Unknown Item'}".`
+    };
   }
 
   const rawName = (manifestItem.name || '').trim();
-  if (!rawName) return null;
+  if (!rawName) {
+    return {
+      matchedItem: null,
+      warning: 'Gate Pass item is missing a name.'
+    };
+  }
+
   const cleanManifestName = normalizeItemSearchText(rawName);
+  const manifestDims = getItemDimensions(manifestItem);
+  const manifestSutar = extractSutarNumber(
+    manifestItem.name || '',
+    manifestItem.thicknessSutar ?? manifestItem.sutarThickness
+  );
 
-  // Extract manifest dimensions & sutar thickness
-  const mSizeStr = manifestItem.size || manifestItem.standardSize || manifestItem.selectedSizePreset || '';
-  let manifestDims = getDimensions(mSizeStr);
-  if (manifestDims.length === 0) {
-    manifestDims = getDimensions(manifestItem.name || '');
-  }
-  const manifestSutar = extractSutarNumber(manifestItem.name || '', manifestItem.thicknessSutar || manifestItem.sutarThickness);
+  // 1. Exact normalized item name
+  const nameMatches = allDbItems.filter(
+    i => normalizeItemSearchText(i.name) === cleanManifestName
+  );
 
-  // 3. Exact name match (case-insensitive & whitespace trimmed)
-  const exactName = allDbItems.find(i => (i.name || '').trim().toLowerCase() === rawName.toLowerCase());
-  if (exactName) return exactName;
-
-  // 4. Normalized exact name match
-  const normExact = allDbItems.find(i => normalizeItemSearchText(i.name) === cleanManifestName);
-  if (normExact) return normExact;
-
-  // 5. Keyword Groups for marble & factory inventory
-  const KEYWORD_GROUPS = [
-    { key: 'badal', tokens: ['badal', 'بادل'] },
-    { key: 'sunny', tokens: ['sunny', 'سنی'] },
-    { key: 'ziarat', tokens: ['ziarat', 'زیارت'] },
-    { key: 'boticina', tokens: ['boticina', 'boticena', 'بوٹیسینا'] },
-    { key: 'tavera', tokens: ['tavera', 'taweera', 'twera', 'تویرا'] },
-    { key: 'verona', tokens: ['verona', 'ویرونا'] },
-    { key: 'granite', tokens: ['granite', 'گرینائٹ'] },
-    { key: 'black & gold', tokens: ['black & gold', 'black and gold', 'black gold'] },
-    { key: 'bond', tokens: ['bond', 'بانڈ', 'adhesive'] },
-    { key: 'spacer', tokens: ['spacer', 'اسپیسر'] },
-    { key: 'filling', tokens: ['filling', 'فلنگ', 'grout'] },
-    { key: 'gola', tokens: ['gola', 'گولہ'] },
-    { key: 'tukri', tokens: ['tukri', 'ٹکڑی', 'kakri'] },
-    { key: 'kalm', tokens: ['kalm', 'قلم'] },
-    { key: 'flower', tokens: ['flower', 'phool', 'پھول', 'medallion'] },
-    { key: 'panel', tokens: ['panel', 'پینل'] },
-    { key: 'kali patti', tokens: ['kali patti', 'black patti', 'black border', 'کالی پٹی'] }
-  ];
-
-  for (const group of KEYWORD_GROUPS) {
-    const matchesGroup = group.tokens.some(tok => cleanManifestName.includes(tok));
-    if (matchesGroup) {
-      const candidates = allDbItems.filter(i => {
-        const dbNameNorm = normalizeItemSearchText(i.name);
-        const dbCatNorm = normalizeItemSearchText(i.category);
-        const dbSubNorm = normalizeItemSearchText(i.subCategory);
-        const dbCombined = `${dbNameNorm} ${dbCatNorm} ${dbSubNorm}`;
-        return group.tokens.some(tok => dbCombined.includes(tok));
-      });
-
-      if (candidates.length === 1) {
-        const cDims = getDimensions(candidates[0].standardSize || candidates[0].size) || getDimensions(candidates[0].name);
-        if (manifestDims.length === 2 && cDims.length === 2) {
-          if (manifestDims[0] === cDims[0] && manifestDims[1] === cDims[1]) {
-            return candidates[0];
-          }
-          // Dimension conflict, continue searching
-        } else {
-          return candidates[0];
-        }
-      }
-
-      if (candidates.length > 1) {
-        let bestCandidate = null;
-        let highestScore = -9999;
-
-        for (const c of candidates) {
-          let score = 0;
-          const cDims = getDimensions(c.standardSize || c.size) || getDimensions(c.name);
-          const cSutar = extractSutarNumber(c.name, c.sutarThickness);
-          const cCombined = `${normalizeItemSearchText(c.name)} ${normalizeItemSearchText(c.standardSize)} ${normalizeItemSearchText(c.subCategory)}`;
-
-          // 1. Dimensions matching: heavily reward exact dimension match, penalize conflicting size
-          if (manifestDims.length === 2) {
-            if (cDims.length === 2) {
-              if (manifestDims[0] === cDims[0] && manifestDims[1] === cDims[1]) {
-                score += 150; // Perfect dimension match (e.g. 12x24 === 12x24)
-              } else {
-                score -= 300; // Dimension conflict (e.g. 12x24 vs 12x12)
-              }
-            } else {
-              const hasD0 = cCombined.includes(String(manifestDims[0]));
-              const hasD1 = cCombined.includes(String(manifestDims[1]));
-              if (hasD0 && hasD1) score += 60;
-              else if (hasD0 || hasD1) score += 10;
-            }
-          }
-
-          // 2. Sutar thickness matching
-          if (manifestSutar !== null) {
-            if (cSutar !== null) {
-              if (manifestSutar === cSutar) {
-                score += 50; // Perfect sutar match
-              } else {
-                score -= 60; // Sutar mismatch
-              }
-            }
-          }
-
-          // 3. Name word overlap
-          const words = cleanManifestName.split(' ').filter(w => w.length > 2);
-          for (const w of words) {
-            if (cCombined.includes(w)) {
-              score += 15;
-            }
-          }
-
-          if (score > highestScore) {
-            highestScore = score;
-            bestCandidate = c;
-          }
-        }
-
-        if (bestCandidate && highestScore > -100) {
-          return bestCandidate;
-        }
-      }
-    }
+  if (nameMatches.length === 0) {
+    return {
+      matchedItem: null,
+      warning: `No exact inventory match found for "${rawName}".`
+    };
   }
 
-  // 6. Generic Substring matching
-  const substringMatch = allDbItems.find(i => {
-    const dbNorm = normalizeItemSearchText(i.name);
-    return dbNorm.includes(cleanManifestName) || cleanManifestName.includes(dbNorm);
-  });
-  if (substringMatch) return substringMatch;
-
-  // 7. Word overlap matching
-  const manifestWords = cleanManifestName.split(' ').filter(w => w.length > 2);
-  if (manifestWords.length > 0) {
-    let bestCandidate = null;
-    let maxOverlap = 0;
-    for (const item of allDbItems) {
-      const dbNorm = normalizeItemSearchText(item.name);
-      const overlap = manifestWords.filter(w => dbNorm.includes(w)).length;
-      if (overlap > maxOverlap) {
-        maxOverlap = overlap;
-        bestCandidate = item;
-      }
-    }
-    if (maxOverlap >= 1 && bestCandidate) {
-      return bestCandidate;
-    }
+  // 2. Dimensions mandatory if any inventory variant for this name has dimensions
+  const hasDimensionVariants = nameMatches.some(i => getItemDimensions(i).length === 2);
+  if (hasDimensionVariants && manifestDims.length !== 2) {
+    return {
+      matchedItem: null,
+      warning: `Missing dimensions for "${rawName}". Dimensions are required to match the exact inventory variant.`
+    };
   }
 
-  return null;
+  let candidates = nameMatches;
+
+  if (manifestDims.length === 2) {
+    candidates = candidates.filter(i => {
+      const cDims = getItemDimensions(i);
+      return cDims.length === 2 && cDims[0] === manifestDims[0] && cDims[1] === manifestDims[1];
+    });
+  } else {
+    candidates = candidates.filter(i => getItemDimensions(i).length === 0);
+  }
+
+  // 3. Exact sutar thickness when provided in the Gate Pass
+  if (manifestSutar !== null) {
+    candidates = candidates.filter(i => {
+      const cSutar = extractSutarNumber(i.name, i.sutarThickness ?? i.thicknessSutar);
+      return cSutar !== null && cSutar === manifestSutar;
+    });
+  }
+
+  // 4. Validate itemId and code if provided (never blindly trust an ID or code)
+  if (manifestItem.itemId !== undefined && manifestItem.itemId !== null && String(manifestItem.itemId).trim() !== '') {
+    candidates = candidates.filter(i => String(i.id) === String(manifestItem.itemId));
+  }
+
+  const codeTarget = (manifestItem.code || '').trim().toLowerCase();
+  if (codeTarget) {
+    candidates = candidates.filter(i => (i.code || '').trim().toLowerCase() === codeTarget);
+  }
+
+  if (candidates.length === 0) {
+    const dimLabel = manifestDims.length === 2 ? ` (${manifestDims[0]}×${manifestDims[1]})` : '';
+    const sutarLabel = manifestSutar !== null ? ` [${manifestSutar} Sutar]` : '';
+    return {
+      matchedItem: null,
+      warning: `No exact inventory match found for "${rawName}${dimLabel}${sutarLabel}".`
+    };
+  }
+
+  if (candidates.length > 1) {
+    const dimLabel = manifestDims.length === 2 ? ` (${manifestDims[0]}×${manifestDims[1]})` : '';
+    const sutarLabel = manifestSutar !== null ? ` [${manifestSutar} Sutar]` : '';
+    return {
+      matchedItem: null,
+      warning: `Ambiguous inventory match: ${candidates.length} records match "${rawName}${dimLabel}${sutarLabel}".`
+    };
+  }
+
+  return {
+    matchedItem: candidates[0],
+    warning: null
+  };
+}
+
+export function findMatchingStockItem(manifestItem, allDbItems = []) {
+  const { matchedItem } = validateAndMatchStockItem(manifestItem, allDbItems);
+  return matchedItem;
 }
 
 /**
@@ -224,22 +166,56 @@ export async function deductGatePassStock(gpOrId) {
   if (!gp) return null;
 
   // If already deducted, avoid double deduction
-  if (gp.isStockDeducted) {
+  if (gp.isStockDeducted === true) {
     return gp;
   }
 
   const manifest = Array.isArray(gp.manifest) ? gp.manifest : [];
   if (manifest.length === 0) return gp;
 
-  const allDbItems = await db.items.toArray();
-  const updatedManifest = [];
+  return await db.transaction('rw', db.gate_passes, db.items, db.stock_movements, async () => {
+    if (gp.id) {
+      const latestGp = await db.gate_passes.get(Number(gp.id));
+      if (!latestGp) return null;
+      if (latestGp.isStockDeducted === true) {
+        return latestGp;
+      }
+      gp = latestGp;
+    }
 
-  for (const it of manifest) {
-    const matchedItem = findMatchingStockItem(it, allDbItems);
-    const updatedIt = { ...it };
+    const currentManifest = Array.isArray(gp.manifest) ? gp.manifest : [];
+    if (currentManifest.length === 0) return gp;
 
-    if (matchedItem) {
-      updatedIt.itemId = matchedItem.id;
+    const allDbItems = await db.items.toArray();
+
+    // Validate ALL manifest items before deducting ANY stock
+    const validatedEntries = [];
+    const warnings = [];
+
+    for (const it of currentManifest) {
+      const { matchedItem, warning } = validateAndMatchStockItem(it, allDbItems);
+      if (!matchedItem || warning) {
+        warnings.push(warning || `Unmatched Gate Pass item: "${it?.name || 'Unknown'}".`);
+      } else {
+        validatedEntries.push({ item: it, matchedItem });
+      }
+    }
+
+    if (warnings.length > 0) {
+      const combinedWarning = warnings.join(' ');
+      console.warn('Gate Pass stock deduction cancelled:', combinedWarning);
+      return {
+        ...gp,
+        isStockDeducted: false,
+        stockDeductionWarning: combinedWarning,
+        stockDeductionErrors: warnings
+      };
+    }
+
+    const updatedManifest = [];
+
+    for (const { item: it, matchedItem } of validatedEntries) {
+      const updatedIt = { ...it, itemId: matchedItem.id };
       const cat = (matchedItem.category || '').toLowerCase();
       const unit = (it.unit || matchedItem.unit || '').toLowerCase();
       const isPiece = unit.includes('pc') || unit.includes('bag') || cat.includes('accessories') ||
@@ -263,7 +239,7 @@ export async function deductGatePassStock(gpOrId) {
       } else {
         dSqFt = -qty;
         const pieceArea = (Number(matchedItem.length) || 1) * (Number(matchedItem.width) || 1);
-        dPieces = - (Number(it.pieces) || Math.round(qty / (pieceArea > 0 ? pieceArea : 1)) || qty);
+        dPieces = -(Number(it.pieces) || Math.round(qty / (pieceArea > 0 ? pieceArea : 1)) || qty);
       }
 
       await adjustItemStock(
@@ -275,25 +251,26 @@ export async function deductGatePassStock(gpOrId) {
         gp.gatePassNo,
         `Dispatched via Gate Pass #${gp.gatePassNo} (${gp.vehicleRegNo || gp.vehicleType || 'Factory'}) to ${gp.customerName}`
       );
+
+      updatedManifest.push(updatedIt);
     }
-    updatedManifest.push(updatedIt);
-  }
 
-  const now = new Date().toISOString();
-  if (gp.id) {
-    await db.gate_passes.update(gp.id, {
-      manifest: updatedManifest,
-      isStockDeducted: true,
-      stockDeductedAt: now,
-      updatedAt: now
-    });
-  }
+    const now = new Date().toISOString();
+    if (gp.id) {
+      await db.gate_passes.update(gp.id, {
+        manifest: updatedManifest,
+        isStockDeducted: true,
+        stockDeductedAt: now,
+        updatedAt: now
+      });
+    }
 
-  gp.isStockDeducted = true;
-  gp.stockDeductedAt = now;
-  gp.manifest = updatedManifest;
+    gp.isStockDeducted = true;
+    gp.stockDeductedAt = now;
+    gp.manifest = updatedManifest;
 
-  return gp;
+    return gp;
+  });
 }
 
 /**
@@ -399,7 +376,7 @@ export async function createGatePass(data) {
   record.id = id;
 
   // Deduct physical yard stock for dispatched goods atomically
-  await deductGatePassStock(record);
+  const deductedRecord = await deductGatePassStock(record);
 
   // If linked to an invoice, update invoice status in DB
   if (record.invoiceId) {
@@ -414,7 +391,7 @@ export async function createGatePass(data) {
     }
   }
 
-  return { id, ...record };
+  return deductedRecord || { id, ...record };
 }
 export async function getAllGatePasses() {
   const all = await db.gate_passes.toArray();
@@ -502,35 +479,37 @@ export async function updateGatePass(id, updatedData) {
  * Delete a Gate Pass
  */
 export async function deleteGatePass(id) {
-  const gp = await db.gate_passes.get(Number(id));
-  if (gp && Array.isArray(gp.manifest) && gp.isStockDeducted !== false) {
-    const allDbItems = await db.items.toArray();
-    for (const it of gp.manifest) {
-      const matched = it.itemId ? allDbItems.find(i => String(i.id) === String(it.itemId)) : findMatchingStockItem(it, allDbItems);
-      if (matched) {
-        const qty = Number(it.quantity) || Number(it.totalSqFt) || Number(it.sqFt) || Number(it.billedQuantity) || Number(it.pieces) || Number(it.meters) || 0;
-        const cat = (matched.category || '').toLowerCase();
-        const unit = (it.unit || matched.unit || '').toLowerCase();
-        const isPiece = unit.includes('pc') || unit.includes('bag') || cat.includes('accessories') ||
-          cat.includes('flower') || cat.includes('panel') || cat.includes('tukri') || cat.includes('kalm');
-        const isMeter = unit.includes('meter') || (cat.includes('tile') && !isPiece);
-        const isBox = unit.includes('box');
-        const dSqFt = (isPiece || isBox) ? (isPiece ? qty : 0) : qty;
-        const dPieces = isPiece ? qty : 0;
-        const dBoxes = isBox ? qty : 0;
-        await adjustItemStock(
-          matched.id,
-          dSqFt,
-          dBoxes,
-          dPieces,
-          'Gate Pass Reversal',
-          gp.gatePassNo,
-          `Cancelled Gate Pass #${gp.gatePassNo}`
-        );
+  return await db.transaction('rw', db.gate_passes, db.items, db.stock_movements, async () => {
+    const gp = await db.gate_passes.get(Number(id));
+    if (gp && Array.isArray(gp.manifest) && gp.isStockDeducted === true) {
+      const allDbItems = await db.items.toArray();
+      for (const it of gp.manifest) {
+        if (!it.itemId) continue;
+        const matched = allDbItems.find(i => String(i.id) === String(it.itemId));
+        if (matched) {
+          const qty = Number(it.quantity) || Number(it.totalSqFt) || Number(it.sqFt) || Number(it.billedQuantity) || Number(it.pieces) || Number(it.meters) || 0;
+          const cat = (matched.category || '').toLowerCase();
+          const unit = (it.unit || matched.unit || '').toLowerCase();
+          const isPiece = unit.includes('pc') || unit.includes('bag') || cat.includes('accessories') ||
+            cat.includes('flower') || cat.includes('panel') || cat.includes('tukri') || cat.includes('kalm');
+          const isBox = unit.includes('box');
+          const dSqFt = (isPiece || isBox) ? (isPiece ? qty : 0) : qty;
+          const dPieces = isPiece ? qty : 0;
+          const dBoxes = isBox ? qty : 0;
+          await adjustItemStock(
+            matched.id,
+            dSqFt,
+            dBoxes,
+            dPieces,
+            'Gate Pass Reversal',
+            gp.gatePassNo,
+            `Cancelled Gate Pass #${gp.gatePassNo}`
+          );
+        }
       }
     }
-  }
-  return await db.gate_passes.delete(Number(id));
+    return await db.gate_passes.delete(Number(id));
+  });
 }
 export async function bulkDeleteGatePasses(ids) {
   return await db.transaction('rw', db.gate_passes, async () => {
